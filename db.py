@@ -1,6 +1,7 @@
 import crypto
 import sqlite3
 import datetime as dt
+import secrets
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -39,6 +40,26 @@ def init_db():
                 reminder_minutes TEXT NOT NULL DEFAULT '5,15,30'
             )
         """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS lessons (
+                telegram_id INTEGER NOT NULL,
+                uid_disc TEXT NOT NULL,
+                start_at TEXT NOT NULL,
+                end_at TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                room TEXT NOT NULL DEFAULT '',
+                lecturer TEXT NOT NULL DEFAULT '',
+                lesson_type TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (telegram_id, uid_disc, start_at)
+            )
+        """)
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)")]
+        if "ics_token" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN ics_token TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ics_token ON users(ics_token)"
+        )
 
 
 def save_reminders(telegram_id, enabled, minutes):
@@ -185,3 +206,83 @@ def mark_admin_notified(telegram_ids):
             f"UPDATE users SET admin_notified = 1 WHERE telegram_id IN ({placeholders})",
             telegram_ids,
         )
+
+
+def save_lessons(telegram_id, lessons):
+    rows = [
+        (
+            telegram_id,
+            lesson["uid_disc"],
+            lesson["start"].isoformat(),
+            lesson["end"].isoformat(),
+            lesson["summary"],
+            lesson["room"],
+            lesson["lecturer"],
+            lesson["type"],
+        )
+        for lesson in lessons
+    ]
+    with get_connection() as conn:
+        conn.execute("DELETE FROM lessons WHERE telegram_id = ?", (telegram_id,))
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO lessons
+            (telegram_id, uid_disc, start_at, end_at, summary, room, lecturer, lesson_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+
+
+def get_user_lessons(telegram_id):
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM lessons WHERE telegram_id = ? ORDER BY start_at",
+            (telegram_id,),
+        ).fetchall()
+    return [
+        {
+            "uid_disc": row["uid_disc"],
+            "summary": row["summary"],
+            "room": row["room"],
+            "lecturer": row["lecturer"],
+            "type": row["lesson_type"],
+            "start": dt.datetime.fromisoformat(row["start_at"]),
+            "end": dt.datetime.fromisoformat(row["end_at"]),
+        }
+        for row in rows
+    ]
+
+
+def get_or_create_ics_token(telegram_id):
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT ics_token FROM users WHERE telegram_id = ?", (telegram_id,)
+        ).fetchone()
+        if row is None:
+            raise UserNotFound(f"Пользователь {telegram_id} не найден")
+        if row["ics_token"]:
+            return row["ics_token"]
+        token = secrets.token_urlsafe(32)
+        conn.execute(
+            "UPDATE users SET ics_token = ? WHERE telegram_id = ?",
+            (token, telegram_id),
+        )
+        return token
+
+
+def reset_ics_token(telegram_id):
+    token = secrets.token_urlsafe(32)
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET ics_token = ? WHERE telegram_id = ?",
+            (token, telegram_id),
+        )
+    return token
+
+
+def get_user_by_ics_token(token):
+    with get_connection() as conn:
+        return conn.execute(
+            "SELECT * FROM users WHERE ics_token = ?", (token,)
+        ).fetchone()

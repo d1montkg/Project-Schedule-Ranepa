@@ -76,7 +76,7 @@ class BadCredentials(SyncError):
 
 
 def run_sync(login, password, google_token, calendar_id,
-             reminders_enabled, reminder_minutes):
+             reminders_enabled, reminder_minutes, on_lessons=None):
     if not google_token or not calendar_id:
         return (
             "user_error",
@@ -89,6 +89,11 @@ def run_sync(login, password, google_token, calendar_id,
 
     try:
         schedule = get_schedule(start, end, login, password)
+        if on_lessons is not None:
+            on_lessons(parse_lessons(schedule))
+
+        service = google_auth.build_calendar_service(google_token)
+        exist_events = read_events(service, calendar_id, start, end)
         service = google_auth.build_calendar_service(google_token)
         exist_events = read_events(service, calendar_id, start, end)
     except (BadCredentials, GoogleAuthError) as e:
@@ -298,6 +303,30 @@ def parse_schedule(schedule, reminders_enabled, reminder_minutes):
             events.append(event_body)
 
     return events
+
+
+def parse_lessons(schedule):
+    lessons = []
+    for certain_day in schedule["days"]:
+        for lesson in certain_day["discs"]:
+            lessons.append({
+                "uid_disc": prop(lesson["uid_disc"]),
+                "uid_status": prop(lesson["uid_status"]),
+                "summary": lesson["disc"],
+                "room": lesson["room"] or "",
+                "lecturer": prop(lesson["lecturer"]),
+                "type": prop(lesson["type"]),
+                "start": make_time(lesson["start_date"]),
+                "end": make_time(lesson["end_date"]),
+            })
+    return lessons
+
+
+def get_lessons(login, password):
+    now = dt.datetime.now(tz=moscow_tz)
+    start, end = get_window(now)
+    schedule = get_schedule(start, end, login, password)
+    return parse_lessons(schedule)
 
 
 def convert_refresh_error(e):

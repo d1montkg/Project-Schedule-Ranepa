@@ -7,3 +7,4 @@ test.py
 test_crypto.py
 test_db.py
 probe_net.py
+test_lesson.py

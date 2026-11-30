@@ -6,3 +6,5 @@ google-auth
 google-auth-oauthlib
 tzdata
 python-telegram-bot[job-queue]
+flask
+waitress

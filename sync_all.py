@@ -6,6 +6,7 @@ import db
 import crypto
 import first_try as ft
 import reminders
+import functools
 
 from pathlib import Path
 
@@ -54,6 +55,7 @@ def main():
             status, message, detail = ft.run_sync(
                 user["login"], password, db.decrypt_google_token(user),
                 user["calendar_id"], enabled, minutes,
+                on_lessons=functools.partial(db.save_lessons, user["telegram_id"]),
             )
 
             error = None if status == "ok" else message

@@ -61,6 +61,19 @@ def init_db():
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ics_token ON users(ics_token)"
         )
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS errors (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                error_type TEXT NOT NULL,
+                message TEXT NOT NULL,
+                traceback TEXT NOT NULL,
+                telegram_id INTEGER,
+                reported INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+
 
 def save_reminders(telegram_id, enabled, minutes):
     with get_connection() as conn:
@@ -286,3 +299,50 @@ def get_user_by_ics_token(token):
         return conn.execute(
             "SELECT * FROM users WHERE ics_token = ?", (token,)
         ).fetchone()
+
+
+def log_error(source, error_type, message, tb, telegram_id):
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO errors
+            (created_at, source, error_type, message, traceback, telegram_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                dt.datetime.now(tz=MOSCOW_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+                source,
+                error_type,
+                message[:500],
+                tb[-4000:],
+                telegram_id,
+            ),
+        )
+
+
+def get_unreported_errors():
+    with get_connection() as conn:
+        return conn.execute(
+            "SELECT id, source, error_type FROM errors WHERE reported = 0 ORDER BY id"
+        ).fetchall()
+
+
+def mark_errors_reported(max_id):
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE errors SET reported = 1 WHERE reported = 0 AND id <= ?",
+            (max_id,),
+        )
+
+
+def get_recent_errors(limit=10):
+    with get_connection() as conn:
+        return conn.execute(
+            """
+            SELECT created_at, source, error_type, message
+            FROM errors
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()

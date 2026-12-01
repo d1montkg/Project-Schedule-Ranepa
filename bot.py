@@ -5,7 +5,9 @@ import os
 import html
 import db
 import reminders
+import traceback
 
+from collections import Counter
 from dotenv import load_dotenv
 from telegram import (
     BotCommand, Update, ReplyKeyboardMarkup, ReplyKeyboardRemove,
@@ -465,6 +467,76 @@ reminders_conv = ConversationHandler(
 )
 
 
+async def error_handler(update, context):
+    error = context.error
+    logger.error("Unhandled exception", exc_info=error)
+
+    user_id = None
+    if isinstance(update, Update) and update.effective_user:
+        user_id = update.effective_user.id
+
+    if context.job is not None:
+        source = f"job {context.job.name}"
+    elif isinstance(update, Update):
+        source = "handler"
+    else:
+        source = "other"
+
+    tb = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+    try:
+        await asyncio.to_thread(
+            db.log_error, source, type(error).__name__, str(error), tb, user_id
+        )
+    except Exception:
+        logger.exception("Не записалась ошибка в БД")
+
+    if isinstance(update, Update) and update.effective_message:
+        try:
+            await update.effective_message.reply_text(
+                "Что-то пошло не так, администратор уведомлён. Попробуй позже."
+            )
+        except Exception:
+            logger.exception("Failed to notify user")
+
+
+async def errors_job(context: ContextTypes.DEFAULT_TYPE):
+    errors = await asyncio.to_thread(db.get_unreported_errors)
+    if not errors:
+        return
+
+    counts = Counter((e["source"], e["error_type"]) for e in errors)
+    lines = [
+        f"{source}: {error_type} ×{n}"
+        for (source, error_type), n in counts.most_common(5)
+    ]
+    text = f"Новых ошибок: {len(errors)}\n" + "\n".join(lines) + "\n\n/errors: последние"
+
+    try:
+        await context.bot.send_message(chat_id=ADMIN_ID, text=text)
+    except Exception:
+        logger.exception("Не отправилась сводка ошибок админу")
+        return
+
+    await asyncio.to_thread(db.mark_errors_reported, errors[-1]["id"])
+
+
+async def errors_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+
+    rows = await asyncio.to_thread(db.get_recent_errors, 10)
+    if not rows:
+        await update.effective_message.reply_text("Ошибок нет.")
+        return
+
+    text = "\n\n".join(
+        f"{r['created_at']} {r['source']}\n"
+        f"{r['error_type']}: {(r['message'].splitlines() or [''])[0]}"
+        for r in rows
+    )
+    await update.effective_message.reply_text(text[:4000])
+
+
 async def sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     user = db.get_user(user_id)
@@ -670,8 +742,11 @@ def main():
     app.add_handler(
         CallbackQueryHandler(ios_button, pattern="^ios:(ask|reset|cancel)$")
     )
+    app.add_handler(CommandHandler("errors", errors_command))
+    app.add_error_handler(error_handler)
     app.job_queue.run_repeating(notify_job, interval=600, first=30)
     app.job_queue.run_repeating(admin_job, interval=600, first=20)
+    app.job_queue.run_repeating(errors_job, interval=1800, first=60)
 
     app.run_polling(bootstrap_retries=-1)
 

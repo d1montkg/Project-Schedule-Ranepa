@@ -49,6 +49,7 @@ HELP_TEXT = (
     "/status: результат последней синхронизации\n"
     "/reminders: настроить напоминания\n"
     "/start: регистрация или переподключение Google\n"
+    "/account: изменить логин, пароль или Google\n"
     "/ios: ссылка для подписки в календаре iPhone\n"
     "/cancel: отменить текущий ввод\n\n"
     "Расписание обновляется само каждые 2 часа, пока включён компьютер, на котором работает бот. Сам бот (кнопки, команды, уведомления) отвечает только когда он запущен. Если бот не отвечает, расписание в календаре всё равно обновится, как только компьютер включат."
@@ -61,6 +62,7 @@ COMMANDS = [
     BotCommand("ios", "Подписка для календаря iPhone"),
     BotCommand("help", "Список команд"),
     BotCommand("start", "Регистрация или переподключение"),
+    BotCommand("account", "Логин, пароль, Google"),
     BotCommand("cancel", "Отменить текущий ввод"),
 ]
 
@@ -73,7 +75,7 @@ STATUS_TEXTS = {
     "error": "Сайт или сервис сейчас недоступны. Попробую снова при следующей синхронизации.",
     "user_error": (
         "Синхронизация не выполнена. Проверь логин и пароль от ЛК "
-        "или переподключи Google: /start"
+        "или переподключи Google: /account"
     ),
 }
 
@@ -93,22 +95,26 @@ def fix_keyboard(with_password=False):
     return InlineKeyboardMarkup([row])
 
 
+def account_keyboard():
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("Изменить логин", callback_data="reg:login"),
+            InlineKeyboardButton("Изменить пароль", callback_data="reg:password"),
+        ],
+        [InlineKeyboardButton("Изменить логин и пароль", callback_data="reg:credentials")],
+        [InlineKeyboardButton("Переподключить Google", callback_data="reg:google")],
+        [InlineKeyboardButton("Ничего не менять", callback_data="reg:keep")],
+    ])
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
     user = await asyncio.to_thread(db.get_user, update.effective_user.id)
     if user is not None:
-        keyboard = InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("Изменить логин", callback_data="reg:login"),
-                InlineKeyboardButton("Изменить пароль", callback_data="reg:password"),
-            ],
-            [InlineKeyboardButton("Переподключить Google", callback_data="reg:google")],
-            [InlineKeyboardButton("Ничего не менять", callback_data="reg:keep")],
-        ])
         await update.message.reply_text(
             f"Ты уже зарегистрирован, логин ЛК: {user['login']}.\n"
             "Что хочешь изменить?",
-            reply_markup=keyboard,
+            reply_markup=account_keyboard(),
         )
         return CHOICE
 
@@ -119,6 +125,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True),
     )
     return CONSENT
+
+
+async def account(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.clear()
+    user = await asyncio.to_thread(db.get_user, update.effective_user.id)
+    if user is None:
+        await update.message.reply_text("Сначала пройди регистрацию: /start")
+        return ConversationHandler.END
+    await update.message.reply_text(
+        f"Логин ЛК: {user['login']}.\nЧто хочешь изменить?",
+        reply_markup=account_keyboard(),
+    )
+    return CHOICE
 
 
 async def start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -137,6 +156,9 @@ async def start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if action == "password":
         await query.message.reply_text("Введи новый пароль от ЛК:")
         return PASSWORD
+    if action == "credentials":
+        await query.message.reply_text("Введи новый логин от ЛК:")
+        return LOGIN
 
     await send_google_link(query.message, context)
     return GOOGLE
@@ -189,6 +211,12 @@ async def get_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await save_existing(update, context, "Логин обновлён.", login=login)
     context.user_data["login"] = login
 
+    if context.user_data.get("mode") == "credentials":
+        await update.message.reply_text(
+            f"Логин: {login}\nВведи новый пароль:", reply_markup=fix_keyboard()
+        )
+        return PASSWORD
+
     if context.user_data.get("flow") is not None:
         await update.message.reply_text(
             f"Логин обновлён: {login}. Пришли адрес из браузера, как раньше.",
@@ -235,6 +263,15 @@ async def get_password(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if context.user_data.get("mode") == "password":
         return await save_existing(
             update, context, "Пароль обновлён.", password=context.user_data["password"]
+        )
+
+    if context.user_data.get("mode") == "credentials":
+        return await save_existing(
+            update,
+            context,
+            "Логин и пароль обновлены.",
+            login=context.user_data["login"],
+            password=context.user_data["password"],
         )
 
     if context.user_data.get("flow") is not None:
@@ -434,10 +471,12 @@ async def reminders_restart(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 conv = ConversationHandler(
-    entry_points=[CommandHandler("start", start)],
+    entry_points=[CommandHandler("start", start), CommandHandler("account", account)],
     states={
         CHOICE: [
-            CallbackQueryHandler(start_choice, pattern="^reg:(login|password|google|keep)$")
+            CallbackQueryHandler(
+                start_choice, pattern="^reg:(login|password|credentials|google|keep)$"
+            )
         ],
         CONSENT: [MessageHandler(text_only, consent)],
         LOGIN: [MessageHandler(text_only, get_login)],

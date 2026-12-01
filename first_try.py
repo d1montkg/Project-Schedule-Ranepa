@@ -72,7 +72,7 @@ class CalendarUnavailable(GoogleAuthError):
 
 
 class BadCredentials(SyncError):
-    user_text = "Неверный логин или пароль от ЛК. Пришли их заново: /start"
+    user_text = "Неверный логин или пароль от ЛК. Пришли их заново: /account"
 
 
 def run_sync(login, password, google_token, calendar_id,

@@ -185,7 +185,8 @@ def get_users_to_notify():
             SELECT
                 telegram_id,
                 last_status,
-                last_error
+                last_error,
+                last_error_detail
             FROM users
             WHERE last_status = 'user_error' AND notified = 0
             """

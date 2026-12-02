@@ -79,6 +79,14 @@ STATUS_TEXTS = {
     ),
 }
 
+OK_DETAIL_TEXTS = {
+    "empty": "Ближайших пар нет. Когда они появятся, добавлю их в календарь.",
+    "empty_pending": (
+        "Сайт вернул пустое расписание. Календарь не менял: "
+        "если пустым оно останется и при следующих проверках, очищу его."
+    ),
+}
+
 
 def main_keyboard():
     return ReplyKeyboardMarkup(
@@ -629,6 +637,8 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     text = STATUS_TEXTS.get(user["last_status"], "Статус неизвестен.")
+    if user["last_status"] == "ok":
+        text = OK_DETAIL_TEXTS.get(user["last_error_detail"], text)
     if user["last_sync_at"]:
         text += f"\n\nПоследняя попытка: {user['last_sync_at']} (МСК)"
     await update.effective_message.reply_text(text)

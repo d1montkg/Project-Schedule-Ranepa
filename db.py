@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 DB_PATH = Path(__file__).parent / "data" / "bot.db"
+EMPTY_RUNS_TO_CONFIRM = 3
 
 
 class UserNotFound(Exception):
@@ -60,6 +61,10 @@ def init_db():
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ics_token ON users(ics_token)"
         )
+        if "empty_runs" not in columns:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN empty_runs INTEGER NOT NULL DEFAULT 0"
+            )
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS errors (
@@ -245,6 +250,32 @@ def save_lessons(telegram_id, lessons):
             """,
             rows,
         )
+
+
+def store_lessons(telegram_id, lessons):
+    if lessons:
+        save_lessons(telegram_id, lessons)
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE users SET empty_runs = 0 WHERE telegram_id = ?",
+                (telegram_id,),
+            )
+        return True
+
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET empty_runs = empty_runs + 1 WHERE telegram_id = ?",
+            (telegram_id,),
+        )
+        row = conn.execute(
+            "SELECT empty_runs FROM users WHERE telegram_id = ?", (telegram_id,)
+        ).fetchone()
+
+    if row is None or row["empty_runs"] < EMPTY_RUNS_TO_CONFIRM:
+        return False
+
+    save_lessons(telegram_id, [])
+    return True
 
 
 def get_user_lessons(telegram_id):

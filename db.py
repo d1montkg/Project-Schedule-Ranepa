@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 DB_PATH = Path(__file__).parent / "data" / "bot.db"
 EMPTY_RUNS_TO_CONFIRM = 3
+ERRORS_KEEP_DAYS = 30
 
 
 class UserNotFound(Exception):
@@ -371,10 +372,29 @@ def get_recent_errors(limit=10):
     with get_connection() as conn:
         return conn.execute(
             """
-            SELECT created_at, source, error_type, message
+            SELECT id, created_at, source, error_type, message
             FROM errors
             ORDER BY id DESC
             LIMIT ?
             """,
             (limit,),
         ).fetchall()
+
+
+def get_error(error_id):
+    with get_connection() as conn:
+        return conn.execute(
+            "SELECT * FROM errors WHERE id = ?", (error_id,)
+        ).fetchone()
+
+
+def delete_old_errors(days=ERRORS_KEEP_DAYS):
+    cutoff = (
+        dt.datetime.now(tz=MOSCOW_TZ) - dt.timedelta(days=days)
+    ).strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "DELETE FROM errors WHERE reported = 1 AND created_at < ?",
+            (cutoff,),
+        )
+        return cursor.rowcount

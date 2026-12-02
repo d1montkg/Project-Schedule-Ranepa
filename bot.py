@@ -585,17 +585,50 @@ async def errors_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         return
 
+    if context.args:
+        arg = context.args[0].lstrip("#")
+        if not arg.isdigit():
+            await update.effective_message.reply_text(
+                "Нужен номер ошибки, например: /errors 12"
+            )
+            return
+
+        row = await asyncio.to_thread(db.get_error, int(arg))
+        if row is None:
+            await update.effective_message.reply_text("Ошибки с таким номером нет.")
+            return
+
+        header = (
+            f"#{row['id']} {row['created_at']} {row['source']}\n"
+            f"{row['error_type']}: {row['message']}\n"
+            f"Пользователь: {row['telegram_id'] or '-'}\n\n"
+        )
+        room = 4000 - len(header)
+        tb = row["traceback"]
+        if len(tb) > room:
+            tb = "…" + tb[-(room - 1):]
+        await update.effective_message.reply_text(header + tb)
+        return
+
     rows = await asyncio.to_thread(db.get_recent_errors, 10)
     if not rows:
         await update.effective_message.reply_text("Ошибок нет.")
         return
 
     text = "\n\n".join(
-        f"{r['created_at']} {r['source']}\n"
+        f"#{r['id']} {r['created_at']} {r['source']}\n"
         f"{r['error_type']}: {(r['message'].splitlines() or [''])[0]}"
         for r in rows
     )
-    await update.effective_message.reply_text(text[:4000])
+    await update.effective_message.reply_text(
+        text[:3900] + "\n\nПолный traceback: /errors <номер>"
+    )
+
+
+async def cleanup_errors_job(context: ContextTypes.DEFAULT_TYPE):
+    deleted = await asyncio.to_thread(db.delete_old_errors)
+    if deleted:
+        logger.info("Удалено старых записей errors: %s", deleted)
 
 
 async def sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -813,6 +846,7 @@ def main():
     app.job_queue.run_repeating(notify_job, interval=600, first=30)
     app.job_queue.run_repeating(admin_job, interval=600, first=20)
     app.job_queue.run_repeating(errors_job, interval=1800, first=60)
+    app.job_queue.run_repeating(cleanup_errors_job, interval=86400, first=120)
 
     app.run_polling(bootstrap_retries=-1)
 

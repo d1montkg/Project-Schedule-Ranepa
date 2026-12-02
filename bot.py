@@ -14,7 +14,7 @@ from telegram import (
     BotCommand, Update, ReplyKeyboardMarkup, ReplyKeyboardRemove,
     InlineKeyboardButton, InlineKeyboardMarkup,
 )
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError as TelegramNetworkError
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler, ConversationHandler,
     MessageHandler, ContextTypes, filters,
@@ -515,8 +515,21 @@ reminders_conv = ConversationHandler(
 )
 
 
+def is_transient_telegram_error(error):
+    return (
+        isinstance(error, TelegramNetworkError)
+        and not isinstance(error, BadRequest)
+    )
+
+
 async def error_handler(update, context):
     error = context.error
+    if is_transient_telegram_error(error):
+        logger.warning(
+            "Сетевой сбой Telegram: %s: %s", type(error).__name__, error
+        )
+        return
+
     logger.error("Unhandled exception", exc_info=error)
 
     user_id = None

@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import google_auth
 import logging
 import os
@@ -600,6 +601,9 @@ async def sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
         status, message, detail = await asyncio.to_thread(
             run_sync, user["login"], password, google_token,
             user["calendar_id"], enabled, minutes,
+            on_lessons=functools.partial(
+                db.store_lessons, user_id, count_empty=False
+            ),
         )
         error = None if status == "ok" else message
         try:

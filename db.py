@@ -252,7 +252,7 @@ def save_lessons(telegram_id, lessons):
         )
 
 
-def store_lessons(telegram_id, lessons):
+def store_lessons(telegram_id, lessons, count_empty=True):
     if lessons:
         save_lessons(telegram_id, lessons)
         with get_connection() as conn:
@@ -263,10 +263,11 @@ def store_lessons(telegram_id, lessons):
         return True
 
     with get_connection() as conn:
-        conn.execute(
-            "UPDATE users SET empty_runs = empty_runs + 1 WHERE telegram_id = ?",
-            (telegram_id,),
-        )
+        if count_empty:
+            conn.execute(
+                "UPDATE users SET empty_runs = empty_runs + 1 WHERE telegram_id = ?",
+                (telegram_id,),
+            )
         row = conn.execute(
             "SELECT empty_runs FROM users WHERE telegram_id = ?", (telegram_id,)
         ).fetchone()

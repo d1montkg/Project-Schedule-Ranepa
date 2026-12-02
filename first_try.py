@@ -89,8 +89,17 @@ def run_sync(login, password, google_token, calendar_id,
 
     try:
         schedule = get_schedule(start, end, login, password)
+        lessons = parse_lessons(schedule)
         if on_lessons is not None:
-            on_lessons(parse_lessons(schedule))
+            confirmed = on_lessons(lessons) is not False
+        else:
+            confirmed = bool(lessons)
+        if not confirmed:
+            return (
+                "ok",
+                "Готово, расписание пустое, изменения применю после подтверждения",
+                "empty_pending",
+            )
 
         service = google_auth.build_calendar_service(google_token)
         exist_events = read_events(service, calendar_id, start, end)
@@ -119,6 +128,9 @@ def run_sync(login, password, google_token, calendar_id,
             f"Готово с ошибками, не обработано пар: {len(errors)}",
             f"не обработано: {errors[:5]}",
         )
+
+    if not lessons:
+        return "ok", "Готово, ближайших пар нет", "empty"
 
     return "ok", "Готово, расписание обновлено", None
 
@@ -248,10 +260,6 @@ def get_schedule(start, end, login, password):
 
     if "days" not in schedule:
         raise ScheduleError("В расписании нет поля days")
-
-    lessons_count = sum(len(d.get("discs", [])) for d in schedule["days"])
-    if lessons_count == 0:
-        raise ScheduleError("Расписание пришло пустым")
 
     return schedule
 

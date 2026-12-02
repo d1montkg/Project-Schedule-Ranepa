@@ -103,8 +103,6 @@ def run_sync(login, password, google_token, calendar_id,
 
         service = google_auth.build_calendar_service(google_token)
         exist_events = read_events(service, calendar_id, start, end)
-        service = google_auth.build_calendar_service(google_token)
-        exist_events = read_events(service, calendar_id, start, end)
     except (BadCredentials, GoogleAuthError) as e:
         return (
             "user_error",

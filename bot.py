@@ -116,6 +116,14 @@ def account_keyboard():
     ])
 
 
+def credentials_markup(detail):
+    if not (detail or "").startswith("BadCredentials"):
+        return None
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("Изменить логин и пароль", callback_data="notify:credentials")
+    ]])
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
     user = await asyncio.to_thread(db.get_user, update.effective_user.id)
@@ -479,8 +487,27 @@ async def reminders_restart(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
+async def notify_credentials(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    context.user_data.clear()
+    user = await asyncio.to_thread(db.get_user, update.effective_user.id)
+    if user is None:
+        await query.message.reply_text("Сначала пройди регистрацию: /start")
+        return ConversationHandler.END
+
+    context.user_data["mode"] = "credentials"
+    await query.edit_message_reply_markup(reply_markup=None)
+    await query.message.reply_text("Введи новый логин от ЛК:")
+    return LOGIN
+
+
 conv = ConversationHandler(
-    entry_points=[CommandHandler("start", start), CommandHandler("account", account)],
+    entry_points=[
+        CommandHandler("start", start),
+        CommandHandler("account", account),
+        CallbackQueryHandler(notify_credentials, pattern="^notify:credentials$"),
+    ],
     states={
         CHOICE: [
             CallbackQueryHandler(
@@ -662,7 +689,9 @@ async def sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             logger.exception("Не записался результат синхронизации для %s", user_id)
 
-        await update.effective_message.reply_text(str(message))
+        await update.effective_message.reply_text(
+            str(message), reply_markup=credentials_markup(detail)
+        )
 
     except db.UserNotFound:
         await update.effective_message.reply_text("Не нашёл твою запись. Пройди регистрацию: /start")
@@ -768,7 +797,11 @@ async def notify_job(context: ContextTypes.DEFAULT_TYPE):
     for u in users:
         text = u["last_error"]
         try:
-            await context.bot.send_message(chat_id=u["telegram_id"], text=text)
+            await context.bot.send_message(
+                chat_id=u["telegram_id"],
+                text=text,
+                reply_markup=credentials_markup(u["last_error_detail"]),
+            )
         except Exception:
             logger.exception("Не отправилось пользователю %s", u["telegram_id"])
             continue

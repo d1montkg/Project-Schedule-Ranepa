@@ -2,9 +2,11 @@
 secrets/
 data/
 __pycache__/
-run_sync.bat
-test.py
-test_crypto.py
-test_db.py
-probe_net.py
-test_lesson.py
+/run_sync.bat
+/test.py
+/test_crypto.py
+/test_db.py
+/probe_net.py
+/test_lesson.py
+/check_empty.py
+.pytest_cache/ы

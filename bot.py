@@ -19,7 +19,7 @@ from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler, ConversationHandler,
     MessageHandler, ContextTypes, filters,
 )
-from first_try import run_sync, ensure_calendar, SyncError
+from sync import run_sync, ensure_calendar, SyncError
 
 
 load_dotenv()

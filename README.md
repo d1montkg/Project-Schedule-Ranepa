@@ -122,7 +122,7 @@ tuna service install -- tuna http 8080 --subdomain=<имя>
 | Файл | Назначение |
 |---|---|
 | `bot.py` | Telegram-бот: регистрация, кнопки, `/status`, `/reminders`, `/ios`, уведомления |
-| `first_try.py` | Получение расписания и синхронизация с Google Calendar |
+| `sync.py` | Получение расписания и синхронизация с Google Calendar |
 | `sync_all.py` | Синхронизация для всех пользователей |
 | `google_auth.py` | OAuth для каждого пользователя |
 | `reminders.py` | Настройки напоминаний |

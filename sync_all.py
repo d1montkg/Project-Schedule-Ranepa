@@ -4,7 +4,7 @@ import sys
 import time
 import db
 import crypto
-import first_try as ft
+import sync
 import reminders
 import functools
 
@@ -52,7 +52,7 @@ def main():
         try:
             password = crypto.decrypt(user["password"])
             enabled, minutes = reminders.user_settings(user)
-            status, message, detail = ft.run_sync(
+            status, message, detail = sync.run_sync(
                 user["login"], password, db.decrypt_google_token(user),
                 user["calendar_id"], enabled, minutes,
                 on_lessons=functools.partial(db.store_lessons, user["telegram_id"]),

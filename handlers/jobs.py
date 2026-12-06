@@ -60,22 +60,33 @@ async def admin_job(context: ContextTypes.DEFAULT_TYPE):
     if not users:
         return
 
-    shown = users[:10]
+    groups = {}
+    for u in users:
+        error = (u["last_error_detail"] or u["last_error"] or "—")[:300]
+        groups.setdefault((u["last_status"], error), []).append(u)
+
+    shown_groups = list(groups.items())[:10]
     icons = {"error": "🔴", "partial": "🟠", "user_error": "🟡"}
 
     lines = [f"<b>Проблемы синхронизации: {len(users)}</b>"]
-    for u in shown:
-        error = html.escape(
-            (u["last_error_detail"] or u["last_error"] or "—")[:300]
-        )
-        lines.append(
-            f"\n{icons.get(u['last_status'], '⚪')} <b>{u['last_status']}</b>\n"
-            f"id: <code>{u['telegram_id']}</code>\n"
-            f"ЛК: {html.escape(u['login'] or '—')}\n"
-            f"{error}"
-        )
-    if len(users) > len(shown):
-        lines.append(f"\nи ещё {len(users) - len(shown)}")
+    shown_ids = []
+    for (status, error), group in shown_groups:
+        shown_ids.extend(u["telegram_id"] for u in group)
+        icon = icons.get(status, "⚪")
+        ids = ", ".join(f"<code>{u['telegram_id']}</code>" for u in group[:10])
+        if len(group) > 10:
+            ids += f" и ещё {len(group) - 10}"
+
+        if len(group) == 1:
+            login = html.escape(group[0]["login"] or "—")
+            header = f"{icon} <b>{status}</b>\nid: {ids}\nЛК: {login}"
+        else:
+            header = f"{icon} <b>{status} ×{len(group)}</b>\nid: {ids}"
+        lines.append(f"\n{header}\n{html.escape(error)}")
+
+    hidden = len(users) - len(shown_ids)
+    if hidden > 0:
+        lines.append(f"\nи ещё {hidden}")
     text = "\n".join(lines)
 
     try:
@@ -86,5 +97,4 @@ async def admin_job(context: ContextTypes.DEFAULT_TYPE):
         logger.exception("Не отправилась сводка админу")
         return
 
-    ids = [u["telegram_id"] for u in shown]
-    await asyncio.to_thread(db.mark_admin_notified, ids)
+    await asyncio.to_thread(db.mark_admin_notified, shown_ids)

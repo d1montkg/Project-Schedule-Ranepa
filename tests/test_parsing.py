@@ -4,7 +4,7 @@ import pytest
 import requests
 
 import sync
-from fakes import FakeResponse, MOSCOW, install_site, make_disc, make_schedule
+from tests.fakes import FakeResponse, MOSCOW, install_site, make_disc, make_schedule
 
 FUTURE = dt.datetime(2026, 12, 3, 10, 0)
 NOW = dt.datetime(2026, 12, 2, 15, 30, tzinfo=MOSCOW)

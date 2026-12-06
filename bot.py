@@ -4,7 +4,7 @@ import google_auth
 import logging
 import os
 import db
-import reminders as reminders
+import reminders
 
 from dotenv import load_dotenv
 from telegram import (
@@ -423,6 +423,8 @@ async def sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
             on_lessons=functools.partial(
                 db.store_lessons, user_id, count_empty=False
             ),
+            purge=bool(user["purge_calendar"]),
+            on_purged=functools.partial(db.clear_purge, user_id),
         )
         error = None if status == "ok" else message
         try:

@@ -167,12 +167,11 @@ class FakeCalendar:
             raise failure
 
         if operation == "list":
-            low = dt.datetime.fromisoformat(kwargs["timeMin"])
-            high = dt.datetime.fromisoformat(kwargs["timeMax"])
-            items = [
-                event for event in self.events_by_id.values()
-                if low <= event_start(event) < high
-            ]
+            items = list(self.events_by_id.values())
+            if "timeMin" in kwargs:
+                low = dt.datetime.fromisoformat(kwargs["timeMin"])
+                high = dt.datetime.fromisoformat(kwargs["timeMax"])
+                items = [e for e in items if low <= event_start(e) < high]
             items.sort(key=event_start)
             offset = int(kwargs.get("pageToken") or 0)
             page = items[offset:offset + self.page_size]

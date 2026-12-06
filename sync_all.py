@@ -12,14 +12,18 @@ from pathlib import Path
 
 
 LOG_PATH = Path(__file__).parent / "data" / "sync_all.log"
-logging.basicConfig(
-    filename=LOG_PATH,
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s",
-    encoding="utf-8"
-)
-logging.getLogger("googleapiclient.discovery_cache").setLevel(logging.ERROR)
 log = logging.getLogger(__name__)
+
+
+def setup_logging():
+    LOG_PATH.parent.mkdir(exist_ok=True)
+    logging.basicConfig(
+        filename=LOG_PATH,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        encoding="utf-8"
+    )
+    logging.getLogger("googleapiclient.discovery_cache").setLevel(logging.ERROR)
 
 
 def internet_ok(host="my.ranepa.ru", port=443, timeout=5):
@@ -41,6 +45,53 @@ def wait_for_internet(attempts=5, pause=60):
     return False
 
 
+def sync_user(user):
+    password = crypto.decrypt(user["password"])
+    enabled, minutes = reminders.user_settings(user)
+    return sync.run_sync(
+        user["login"], password, db.decrypt_google_token(user),
+        user["calendar_id"], enabled, minutes,
+        on_lessons=functools.partial(db.store_lessons, user["telegram_id"]),
+        purge=bool(user["purge_calendar"]),
+        on_purged=functools.partial(db.clear_purge, user["telegram_id"]),
+    )
+
+
+def sync_all_users():
+    site_down = None
+
+    for user in db.get_all_users():
+        telegram_id = user["telegram_id"]
+
+        if site_down is not None:
+            message, detail = site_down
+            log.info("user %s: пропущен, ЛК отдаёт не JSON", telegram_id)
+            db.save_sync_result(telegram_id, "error", message, detail)
+            continue
+
+        try:
+            status, message, detail = sync_user(user)
+
+            error = None if status == "ok" else message
+            log.info("user %s: %s | %s", telegram_id, message, detail)
+            db.save_sync_result(telegram_id, status, error, detail)
+
+            if (detail or "").startswith("NotJsonResponse"):
+                site_down = (message, detail)
+                log.warning(
+                    "ЛК отдаёт не JSON, остальные пользователи в этом запуске пропущены"
+                )
+
+        except Exception as e:
+            log.exception("Сбой у пользователя %s", telegram_id)
+            db.save_sync_result(
+                telegram_id,
+                "error",
+                "Синхронизация не выполнена. Сбой на стороне бота, я уже знаю о проблеме.",
+                type(e).__name__,
+            )
+
+
 def main():
     db.init_db()
 
@@ -48,31 +99,11 @@ def main():
         log.error("Интернета нет, синхронизация отменена")
         sys.exit(1)
 
-    for user in db.get_all_users():
-        try:
-            password = crypto.decrypt(user["password"])
-            enabled, minutes = reminders.user_settings(user)
-            status, message, detail = sync.run_sync(
-                user["login"], password, db.decrypt_google_token(user),
-                user["calendar_id"], enabled, minutes,
-                on_lessons=functools.partial(db.store_lessons, user["telegram_id"]),
-            )
+    sync_all_users()
 
-            error = None if status == "ok" else message
-            log.info("user %s: %s | %s", user["telegram_id"], message, detail)
-            db.save_sync_result(user["telegram_id"], status, error, detail)
-
-        except Exception as e:
-            log.exception("Сбой у пользователя %s", user["telegram_id"])
-            db.save_sync_result(
-                user["telegram_id"],
-                "error",
-                "Синхронизация не выполнена. Сбой на стороне бота, я уже знаю о проблеме.",
-                type(e).__name__,
-            )
-    
 
 if __name__ == "__main__":
+    setup_logging()
     try:
         main()
     except SystemExit:

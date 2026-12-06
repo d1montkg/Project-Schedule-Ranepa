@@ -1,10 +1,11 @@
+import datetime as dt
 import functools
 
 import pytest
 
 import db
 import sync
-from fakes import install_site, make_disc, make_schedule, tomorrow_at
+from tests.fakes import install_site, make_disc, make_schedule, tomorrow_at
 from test_sync_schedule import http_error
 
 
@@ -16,7 +17,7 @@ def connected_google(monkeypatch, calendar):
 
 @pytest.fixture
 def do_sync(monkeypatch, user_id):
-    def run(schedule=None, mode="json", callback="cron"):
+    def run(schedule=None, mode="json", callback="cron", **extra):
         install_site(monkeypatch, schedule, mode)
         if callback == "cron":
             on_lessons = functools.partial(db.store_lessons, user_id)
@@ -25,7 +26,8 @@ def do_sync(monkeypatch, user_id):
         else:
             on_lessons = None
         return sync.run_sync(
-            "login", "password", "token", "cal", True, [5], on_lessons=on_lessons
+            "login", "password", "token", "cal", True, [5],
+            on_lessons=on_lessons, **extra,
         )
     return run
 
@@ -209,3 +211,55 @@ def test_failed_events_give_partial_status(do_sync, calendar, one):
     status, message, detail = do_sync(one)
 
     assert status == "partial"
+
+
+def managed_event(day, uid="old"):
+    return sync.parse_schedule(
+        make_schedule(make_disc(day, uid_disc=uid)), True, [5]
+    )[0]
+
+
+def test_purge_removes_old_account_events_outside_the_window(
+    do_sync, calendar, state, one
+):
+    calendar.add_event(managed_event(dt.datetime(2020, 1, 10, 9, 0), "past"))
+    calendar.add_event(managed_event(dt.datetime(2099, 6, 1, 9, 0), "far"))
+    calendar.add_event({"summary": "Dentist", "start": {"dateTime": "2020-02-01T10:00:00+03:00"}})
+    purged = []
+
+    status, message, detail = do_sync(one, purge=True, on_purged=lambda: purged.append(1))
+
+    assert status == "ok"
+    assert purged == [1]
+    summaries = sorted(e["summary"] for e in calendar.events_by_id.values())
+    assert summaries == ["Dentist", "Math"]
+
+
+def test_without_purge_old_events_outside_the_window_stay(do_sync, calendar, one):
+    calendar.add_event(managed_event(dt.datetime(2020, 1, 10, 9, 0), "past"))
+
+    do_sync(one)
+
+    assert len(calendar.events_by_id) == 2
+
+
+def test_purge_flag_is_kept_when_deleting_fails(do_sync, calendar, one):
+    calendar.add_event(managed_event(dt.datetime(2020, 1, 10, 9, 0), "past"))
+    calendar.failures["delete"] = http_error(404)
+    purged = []
+
+    status, message, detail = do_sync(one, purge=True, on_purged=lambda: purged.append(1))
+
+    assert status == "partial"
+    assert purged == []
+
+
+def test_purge_waits_while_empty_schedule_is_unconfirmed(do_sync, calendar):
+    calendar.add_event(managed_event(dt.datetime(2020, 1, 10, 9, 0), "past"))
+    purged = []
+
+    status, message, detail = do_sync(EMPTY, purge=True, on_purged=lambda: purged.append(1))
+
+    assert detail == "empty_pending"
+    assert purged == []
+    assert len(calendar.events_by_id) == 1

@@ -146,3 +146,30 @@ def test_main_registers_all_handlers_and_jobs(monkeypatch):
     assert {job.name for job in app.job_queue.jobs()} == {
         "notify_job", "admin_job", "errors_job", "cleanup_errors_job",
     }
+
+
+def test_manual_sync_passes_purge_flag_and_clears_it_when_done(monkeypatch, user_id):
+    db.save_user(user_id, "other-login", "password", "refresh-token", "calendar-id")
+    captured = {}
+
+    def fake_run_sync(*args, **kwargs):
+        captured.update(kwargs)
+        return ("ok", "Готово", None)
+
+    monkeypatch.setattr(bot, "run_sync", fake_run_sync)
+    run(bot.sync(make_update(user_id), MagicMock()))
+
+    assert captured["purge"] is True
+    captured["on_purged"]()
+    assert db.get_user(user_id)["purge_calendar"] == 0
+
+
+def test_manual_sync_without_account_change_does_not_purge(monkeypatch, user_id):
+    captured = {}
+    monkeypatch.setattr(
+        bot, "run_sync", lambda *a, **k: captured.update(k) or ("ok", "Готово", None)
+    )
+
+    run(bot.sync(make_update(user_id), MagicMock()))
+
+    assert captured["purge"] is False

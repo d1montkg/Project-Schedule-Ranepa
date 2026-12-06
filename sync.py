@@ -76,7 +76,8 @@ class BadCredentials(SyncError):
 
 
 def run_sync(login, password, google_token, calendar_id,
-             reminders_enabled, reminder_minutes, on_lessons=None):
+             reminders_enabled, reminder_minutes, on_lessons=None,
+             purge=False, on_purged=None):
     if not google_token or not calendar_id:
         return (
             "user_error",
@@ -102,6 +103,11 @@ def run_sync(login, password, google_token, calendar_id,
             )
 
         service = google_auth.build_calendar_service(google_token)
+        purge_errors = []
+        if purge:
+            purge_errors = purge_calendar(service, calendar_id)
+            if not purge_errors and on_purged is not None:
+                on_purged()
         exist_events = read_events(service, calendar_id, start, end)
     except (BadCredentials, GoogleAuthError) as e:
         return (
@@ -116,7 +122,7 @@ def run_sync(login, password, google_token, calendar_id,
             f"{type(e).__name__}: {e.detail}",
         )
 
-    errors = sync_schedule(
+    errors = purge_errors + sync_schedule(
         service, calendar_id, exist_events, schedule, now,
         reminders_enabled, reminder_minutes,
     )
@@ -370,9 +376,7 @@ def ensure_calendar(refresh_token, calendar_id):
     return created["id"]
 
 
-def read_events(service, calendar_id, start, end):
-    time_min_iso = start.isoformat()
-    time_max_iso = end.isoformat()
+def list_events(service, calendar_id, **filters):
     items = []
     page_token = None
 
@@ -380,13 +384,10 @@ def read_events(service, calendar_id, start, end):
         while True:
             events_result = service.events().list(
                 calendarId=calendar_id,
-                timeMin=time_min_iso,
-                timeMax=time_max_iso,
                 singleEvents=True,
-                orderBy="startTime",
-                timeZone="Europe/Moscow",
                 maxResults=PAGE_SIZE,
                 pageToken=page_token,
+                **filters,
             ).execute()
             items.extend(events_result.get("items", []))
             page_token = events_result.get("nextPageToken")
@@ -404,6 +405,27 @@ def read_events(service, calendar_id, start, end):
         raise NetworkError(f"Нет связи с Google: {e}") from e
 
     return items
+
+
+def read_events(service, calendar_id, start, end):
+    return list_events(
+        service, calendar_id,
+        timeMin=start.isoformat(),
+        timeMax=end.isoformat(),
+        orderBy="startTime",
+        timeZone="Europe/Moscow",
+    )
+
+
+def purge_calendar(service, calendar_id):
+    jobs = [
+        (get_event_key(event), service.events().delete(
+            calendarId=calendar_id, eventId=event["id"]
+        ))
+        for event in list_events(service, calendar_id)
+        if is_managed(event)
+    ]
+    return execute_jobs(service, jobs)
 
 
 def make_callback(results, key):

@@ -316,3 +316,48 @@ def test_reminders_input_asks_again_on_bad_text(user_id):
 
     assert state == reminders_dialog.REMINDER_INPUT
     assert db.get_user(user_id)["reminder_minutes"] == "5,15,30"
+
+
+def add_problem_user(telegram_id, login, status, detail):
+    db.save_user(telegram_id, login, "password", "token", "cal")
+    db.save_sync_result(telegram_id, status, "message", detail)
+
+
+def test_admin_job_groups_identical_errors_into_one_block():
+    for telegram_id, login in ((1, "a"), (2, "b"), (3, "c")):
+        add_problem_user(telegram_id, login, "error", "NotJsonResponse: text/html")
+    context = make_context()
+
+    run(jobs.admin_job(context))
+
+    text = context.bot.send_message.call_args.kwargs["text"]
+    assert "Проблемы синхронизации: 3" in text
+    assert text.count("NotJsonResponse") == 1
+    assert "error ×3" in text
+    for telegram_id in (1, 2, 3):
+        assert f"<code>{telegram_id}</code>" in text
+    assert db.get_users_for_admin() == []
+
+
+def test_admin_job_keeps_different_errors_apart():
+    add_problem_user(1, "a", "error", "NotJsonResponse: text/html")
+    add_problem_user(2, "b", "user_error", "BadCredentials: 401")
+    context = make_context()
+
+    run(jobs.admin_job(context))
+
+    text = context.bot.send_message.call_args.kwargs["text"]
+    assert "NotJsonResponse" in text and "BadCredentials" in text
+    assert "×" not in text
+    assert "ЛК: a" in text and "ЛК: b" in text
+
+
+def test_admin_job_escapes_html_in_errors():
+    add_problem_user(1, "<b>x</b>", "error", "Err: <script>")
+    context = make_context()
+
+    run(jobs.admin_job(context))
+
+    text = context.bot.send_message.call_args.kwargs["text"]
+    assert "<script>" not in text
+    assert "&lt;script&gt;" in text

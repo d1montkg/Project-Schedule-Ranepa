@@ -199,3 +199,56 @@ def test_read_events_maps_google_failures(calendar, failure, expected):
 
     with pytest.raises(expected):
         sync.read_events(calendar, "cal", start, end)
+
+
+def manual_event(start, **extra):
+    event = {"summary": "Dentist", "start": start, "end": start}
+    event.update(extra)
+    return event
+
+
+def test_manual_events_are_left_alone(calendar):
+    future = {"dateTime": "2026-12-03T15:00:00+03:00"}
+    calendar.add_event(manual_event(future))
+    calendar.add_event(manual_event({"date": "2026-12-04"}))
+    calendar.add_event(manual_event(future, extendedProperties={"shared": {"x": "1"}}))
+    calendar.add_event(manual_event(future, extendedProperties={"private": {"note": "1"}}))
+
+    errors = do_sync(calendar, make_schedule(make_disc(FUTURE)))
+
+    assert errors == []
+    assert calendar.kinds() == ["insert"]
+    assert len(calendar.events_by_id) == 5
+
+
+def test_manual_events_survive_an_empty_schedule(calendar):
+    calendar.add_event(manual_event({"dateTime": "2026-12-03T15:00:00+03:00"}))
+
+    errors = do_sync(calendar, make_schedule())
+
+    assert errors == []
+    assert calendar.kinds() == []
+    assert len(calendar.events_by_id) == 1
+
+
+def test_event_from_older_version_without_some_properties_is_patched(calendar):
+    schedule = make_schedule(make_disc(FUTURE))
+    event = sync.parse_schedule(schedule, True, [5])[0]
+    del event["extendedProperties"]["private"]["uid_status"]
+    del event["extendedProperties"]["private"]["uid_lecturer"]
+    calendar.add_event(event)
+
+    errors = do_sync(calendar, schedule)
+
+    assert errors == []
+    assert calendar.kinds() == ["patch"]
+    stored = next(iter(calendar.events_by_id.values()))
+    assert stored["extendedProperties"]["private"]["uid_status"] == "s1"
+
+
+def test_is_managed():
+    managed = sync.parse_schedule(make_schedule(make_disc(FUTURE)), True, [5])[0]
+
+    assert sync.is_managed(managed) is True
+    assert sync.is_managed({"start": {"dateTime": "2026-12-03T10:00:00+03:00"}}) is False
+    assert sync.is_managed({"start": {"date": "2026-12-03"}, "extendedProperties": {"private": {"uid_disc": "d"}}}) is False

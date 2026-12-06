@@ -445,7 +445,8 @@ def sync_schedule(service, calendar_id, exist_events, schedule, now,
                   reminders_enabled, reminder_minutes):
     events_in_calendar = {}
     for event in exist_events:
-        events_in_calendar[get_event_key(event)] = event
+        if is_managed(event):
+            events_in_calendar[get_event_key(event)] = event
 
     events = parse_schedule(schedule, reminders_enabled, reminder_minutes)
     jobs = []
@@ -467,10 +468,10 @@ def sync_schedule(service, calendar_id, exist_events, schedule, now,
         private_par = current["extendedProperties"]["private"]
         event_par = event["extendedProperties"]["private"]
         if (
-            private_par["uid_status"] == event_par["uid_status"]
-            and private_par["uid_room"] == event_par["uid_room"]
-            and private_par["uid_type"] == event_par["uid_type"]
-            and private_par["uid_lecturer"] == event_par["uid_lecturer"]
+            private_par.get("uid_status") == event_par["uid_status"]
+            and private_par.get("uid_room") == event_par["uid_room"]
+            and private_par.get("uid_type") == event_par["uid_type"]
+            and private_par.get("uid_lecturer") == event_par["uid_lecturer"]
             and private_par.get("reminders") == event_par["reminders"]
         ):
             continue
@@ -487,6 +488,11 @@ def sync_schedule(service, calendar_id, exist_events, schedule, now,
             )))
 
     return execute_jobs(service, jobs)
+
+
+def is_managed(event):
+    private = (event.get("extendedProperties") or {}).get("private") or {}
+    return "uid_disc" in private and "dateTime" in (event.get("start") or {})
 
 
 def get_event_key(event):

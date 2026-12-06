@@ -80,6 +80,13 @@ def tomorrow_at(hour=10):
     return day.replace(hour=hour, minute=0, second=0, microsecond=0, tzinfo=None)
 
 
+def event_start(event):
+    start = event["start"]
+    if "dateTime" in start:
+        return dt.datetime.fromisoformat(start["dateTime"])
+    return dt.datetime.fromisoformat(start["date"]).replace(tzinfo=MOSCOW)
+
+
 class FakeRequest:
     def __init__(self, calendar, operation, kwargs):
         self.calendar = calendar
@@ -164,9 +171,9 @@ class FakeCalendar:
             high = dt.datetime.fromisoformat(kwargs["timeMax"])
             items = [
                 event for event in self.events_by_id.values()
-                if low <= dt.datetime.fromisoformat(event["start"]["dateTime"]) < high
+                if low <= event_start(event) < high
             ]
-            items.sort(key=lambda event: event["start"]["dateTime"])
+            items.sort(key=event_start)
             offset = int(kwargs.get("pageToken") or 0)
             page = items[offset:offset + self.page_size]
             result = {"items": copy.deepcopy(page)}

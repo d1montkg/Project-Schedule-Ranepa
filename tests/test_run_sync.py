@@ -4,10 +4,8 @@ import pytest
 
 import db
 import sync
-from tests.fakes import (
-    FakeCalendar, install_site, make_disc, make_schedule, tomorrow_at,
-)
-from tests.test_sync_schedule import http_error
+from fakes import install_site, make_disc, make_schedule, tomorrow_at
+from test_sync_schedule import http_error
 
 
 @pytest.fixture(autouse=True)

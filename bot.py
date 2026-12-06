@@ -3,23 +3,26 @@ import functools
 import google_auth
 import logging
 import os
-import html
 import db
-import reminders
-import traceback
+import reminders as reminders
 
-from collections import Counter
 from dotenv import load_dotenv
 from telegram import (
     BotCommand, Update, ReplyKeyboardMarkup, ReplyKeyboardRemove,
     InlineKeyboardButton, InlineKeyboardMarkup,
 )
-from telegram.error import BadRequest, NetworkError as TelegramNetworkError
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler, ConversationHandler,
     MessageHandler, ContextTypes, filters,
 )
 from sync import run_sync, ensure_calendar, SyncError
+from handlers.common import credentials_markup, main_keyboard, text_only
+from handlers.errors import error_handler, errors_command
+from handlers.ios import ios_button, ios_command
+from handlers.jobs import admin_job, cleanup_errors_job, errors_job, notify_job
+from handlers.reminders_dialog import (
+    reminders_button, reminders_command, reminders_conv,
+)
 
 
 load_dotenv()
@@ -30,19 +33,7 @@ logging.getLogger("telegram.ext").setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
 
 CONSENT, LOGIN, PASSWORD, GOOGLE, CHOICE = range(5)
-ADMIN_ID = int(os.environ["ADMIN_ID"])
-REMINDER_INPUT = 10
-ICS_BASE_URL = os.environ.get("ICS_BASE_URL", "").rstrip("/")
 
-IOS_TEXT = (
-    "Подписка для календаря iPhone.\n\n"
-    "1. Настройки → Календарь → Учётные записи → Новая учётная запись → Другое → Добавить подписной календарь.\n"
-    "2. Вставь ссылку ниже и нажми «Далее» (Find).\n"
-    "3. Перед сохранением открой Subscription Details и выключи Remove Alerts. Иначе напоминаний не будет.\n"
-    "4. Нажми «Сохранить».\n\n"
-    "Ссылка личная, никому её не отправляй. Если она попала не туда, смени её кнопкой ниже.\n"
-    "Календарь на телефоне обновляется сам, обычно с задержкой в несколько часов, и только пока включён компьютер, на котором работает бот."
-)
 
 HELP_TEXT = (
     "Что я умею:\n"
@@ -67,8 +58,6 @@ COMMANDS = [
     BotCommand("cancel", "Отменить текущий ввод"),
 ]
 
-MENU_BUTTONS = filters.Regex("^(Синхронизировать|Статус|Напоминания)$")
-text_only = filters.TEXT & ~filters.COMMAND & ~MENU_BUTTONS
 
 STATUS_TEXTS = {
     "ok": "Расписание обновлено.",
@@ -89,14 +78,6 @@ OK_DETAIL_TEXTS = {
 }
 
 
-def main_keyboard():
-    return ReplyKeyboardMarkup(
-        [["Синхронизировать", "Статус"]],
-        resize_keyboard=True,
-        is_persistent=True,
-    )
-
-
 def fix_keyboard(with_password=False):
     row = [InlineKeyboardButton("Изменить логин", callback_data="fix:login")]
     if with_password:
@@ -114,14 +95,6 @@ def account_keyboard():
         [InlineKeyboardButton("Переподключить Google", callback_data="reg:google")],
         [InlineKeyboardButton("Ничего не менять", callback_data="reg:keep")],
     ])
-
-
-def credentials_markup(detail):
-    if not (detail or "").startswith("BadCredentials"):
-        return None
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton("Изменить логин и пароль", callback_data="notify:credentials")
-    ]])
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -387,106 +360,6 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
-async def reminders_custom(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    await query.message.reply_text(
-        "Пришли, за сколько минут до пары напомнить: числа через запятую или "
-        "пробел, например 10, 30, 60.\n"
-        f"До {reminders.MAX_REMINDERS} значений, каждое от 1 до "
-        f"{reminders.MAX_MINUTES} минут. 1 час = 60, 1 день = 1440.\n"
-        "Отмена: /cancel"
-    )
-    return REMINDER_INPUT
-
-
-async def reminders_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = await asyncio.to_thread(db.get_user, update.effective_user.id)
-    if user is None:
-        await update.effective_message.reply_text("Сначала пройди регистрацию: /start")
-        return
-    text, markup = reminders_menu(user)
-    await update.effective_message.reply_text(text, reply_markup=markup)
-
-
-def reminders_menu(user):
-    enabled, minutes = reminders.user_settings(user)
-    if enabled:
-        text = f"Напоминания включены: за {reminders.describe(minutes)} до начала пары."
-    else:
-        text = "Напоминания выключены."
-
-    toggle = "Выключить" if enabled else "Включить"
-    presets = [
-        InlineKeyboardButton(label, callback_data=f"rem:preset:{key}")
-        for key, (label, _) in reminders.PRESETS.items()
-    ]
-    keyboard = [
-        [InlineKeyboardButton(toggle, callback_data="rem:toggle")],
-        presets[:2],
-        presets[2:],
-        [InlineKeyboardButton("Свой вариант", callback_data="rem:custom")],
-    ]
-    return text, InlineKeyboardMarkup(keyboard)
-
-
-async def reminders_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    user_id = query.from_user.id
-    user = await asyncio.to_thread(db.get_user, user_id)
-    if user is None:
-        await query.edit_message_text("Сначала пройди регистрацию: /start")
-        return
-
-    enabled, minutes = reminders.user_settings(user)
-    parts = query.data.split(":")
-    if parts[1] == "toggle":
-        enabled = not enabled
-    elif parts[1] == "preset":
-        preset = reminders.PRESETS.get(parts[2])
-        if preset is None:
-            return
-        enabled = True
-        minutes = preset[1]
-
-    await asyncio.to_thread(db.save_reminders, user_id, enabled, minutes)
-    user = await asyncio.to_thread(db.get_user, user_id)
-    text, markup = reminders_menu(user)
-    text += "\n\nПрименю при ближайшей синхронизации (до 2 часов). Чтобы сразу, нажми /sync."
-    try:
-        await query.edit_message_text(text, reply_markup=markup)
-    except BadRequest:
-        pass
-
-
-async def reminders_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    try:
-        minutes = reminders.parse_minutes(update.message.text)
-    except reminders.ReminderError as e:
-        await update.message.reply_text(f"{e}\nПопробуй ещё раз или /cancel.")
-        return REMINDER_INPUT
-
-    await asyncio.to_thread(
-        db.save_reminders, update.effective_user.id, True, minutes
-    )
-    await update.message.reply_text(
-        f"Готово: напоминания за {reminders.describe(minutes)} до начала пары. "
-        "Применю при ближайшей синхронизации (до 2 часов), чтобы сразу, нажми /sync."
-    )
-    return ConversationHandler.END
-
-
-async def reminders_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Отменено.")
-    return ConversationHandler.END
-
-
-async def reminders_restart(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reminders_command(update, context)
-    return ConversationHandler.END
-
-
 async def notify_credentials(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -529,133 +402,6 @@ conv = ConversationHandler(
     fallbacks=[CommandHandler("cancel", cancel)],
     allow_reentry=True,
 )
-
-reminders_conv = ConversationHandler(
-    entry_points=[CallbackQueryHandler(reminders_custom, pattern="^rem:custom$")],
-    states={REMINDER_INPUT: [MessageHandler(text_only, reminders_input)]},
-    fallbacks=[
-        CommandHandler("cancel", reminders_cancel),
-        CommandHandler("reminders", reminders_restart),
-    ],
-    allow_reentry=True,
-    conversation_timeout=300,
-)
-
-
-def is_transient_telegram_error(error):
-    return (
-        isinstance(error, TelegramNetworkError)
-        and not isinstance(error, BadRequest)
-    )
-
-
-async def error_handler(update, context):
-    error = context.error
-    if is_transient_telegram_error(error):
-        logger.warning(
-            "Сетевой сбой Telegram: %s: %s", type(error).__name__, error
-        )
-        return
-
-    logger.error("Unhandled exception", exc_info=error)
-
-    user_id = None
-    if isinstance(update, Update) and update.effective_user:
-        user_id = update.effective_user.id
-
-    if context.job is not None:
-        source = f"job {context.job.name}"
-    elif isinstance(update, Update):
-        source = "handler"
-    else:
-        source = "other"
-
-    tb = "".join(traceback.format_exception(type(error), error, error.__traceback__))
-    try:
-        await asyncio.to_thread(
-            db.log_error, source, type(error).__name__, str(error), tb, user_id
-        )
-    except Exception:
-        logger.exception("Не записалась ошибка в БД")
-
-    if isinstance(update, Update) and update.effective_message:
-        try:
-            await update.effective_message.reply_text(
-                "Что-то пошло не так, администратор уведомлён. Попробуй позже."
-            )
-        except Exception:
-            logger.exception("Failed to notify user")
-
-
-async def errors_job(context: ContextTypes.DEFAULT_TYPE):
-    errors = await asyncio.to_thread(db.get_unreported_errors)
-    if not errors:
-        return
-
-    counts = Counter((e["source"], e["error_type"]) for e in errors)
-    lines = [
-        f"{source}: {error_type} ×{n}"
-        for (source, error_type), n in counts.most_common(5)
-    ]
-    text = f"Новых ошибок: {len(errors)}\n" + "\n".join(lines) + "\n\n/errors: последние"
-
-    try:
-        await context.bot.send_message(chat_id=ADMIN_ID, text=text)
-    except Exception:
-        logger.exception("Не отправилась сводка ошибок админу")
-        return
-
-    await asyncio.to_thread(db.mark_errors_reported, errors[-1]["id"])
-
-
-async def errors_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        return
-
-    if context.args:
-        arg = context.args[0].lstrip("#")
-        if not arg.isdigit():
-            await update.effective_message.reply_text(
-                "Нужен номер ошибки, например: /errors 12"
-            )
-            return
-
-        row = await asyncio.to_thread(db.get_error, int(arg))
-        if row is None:
-            await update.effective_message.reply_text("Ошибки с таким номером нет.")
-            return
-
-        header = (
-            f"#{row['id']} {row['created_at']} {row['source']}\n"
-            f"{row['error_type']}: {row['message']}\n"
-            f"Пользователь: {row['telegram_id'] or '-'}\n\n"
-        )
-        room = 4000 - len(header)
-        tb = row["traceback"]
-        if len(tb) > room:
-            tb = "…" + tb[-(room - 1):]
-        await update.effective_message.reply_text(header + tb)
-        return
-
-    rows = await asyncio.to_thread(db.get_recent_errors, 10)
-    if not rows:
-        await update.effective_message.reply_text("Ошибок нет.")
-        return
-
-    text = "\n\n".join(
-        f"#{r['id']} {r['created_at']} {r['source']}\n"
-        f"{r['error_type']}: {(r['message'].splitlines() or [''])[0]}"
-        for r in rows
-    )
-    await update.effective_message.reply_text(
-        text[:3900] + "\n\nПолный traceback: /errors <номер>"
-    )
-
-
-async def cleanup_errors_job(context: ContextTypes.DEFAULT_TYPE):
-    deleted = await asyncio.to_thread(db.delete_old_errors)
-    if deleted:
-        logger.info("Удалено старых записей errors: %s", deleted)
 
 
 async def sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -723,64 +469,6 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(text)
 
 
-def ios_keyboard():
-    return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("Сменить ссылку", callback_data="ios:ask")]]
-    )
-
-
-async def send_ios_link(message, token):
-    link = html.escape(f"{ICS_BASE_URL}/cal/{token}.ics")
-    await message.reply_text(
-        f"{IOS_TEXT}\n\nТвоя ссылка (нажми, чтобы скопировать):\n<code>{link}</code>",
-        parse_mode="HTML",
-        reply_markup=ios_keyboard(),
-    )
-
-
-async def ios_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not ICS_BASE_URL:
-        await update.effective_message.reply_text(
-            "Подписка для iPhone пока не настроена."
-        )
-        return
-
-    user = await asyncio.to_thread(db.get_user, update.effective_user.id)
-    if user is None:
-        await update.effective_message.reply_text("Сначала пройди регистрацию: /start")
-        return
-
-    token = await asyncio.to_thread(
-        db.get_or_create_ics_token, update.effective_user.id
-    )
-    await send_ios_link(update.effective_message, token)
-
-
-async def ios_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-
-    if query.data == "ios:ask":
-        markup = InlineKeyboardMarkup([[
-            InlineKeyboardButton("Да, сменить", callback_data="ios:reset"),
-            InlineKeyboardButton("Отмена", callback_data="ios:cancel"),
-        ]])
-        await query.message.reply_text(
-            "Старая ссылка сразу перестанет работать, и подписку на iPhone "
-            "придётся создать заново. Сменить?",
-            reply_markup=markup,
-        )
-        return
-
-    if query.data == "ios:cancel":
-        await query.edit_message_text("Ссылка не изменена.")
-        return
-
-    token = await asyncio.to_thread(db.reset_ics_token, update.effective_user.id)
-    await query.edit_message_text("Ссылка заменена. Новая в следующем сообщении.")
-    await send_ios_link(query.message, token)
-
-
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(HELP_TEXT, reply_markup=main_keyboard())
 
@@ -790,57 +478,6 @@ async def post_init(app):
         await app.bot.set_my_commands(COMMANDS)
     except Exception:
         logger.exception("Не удалось обновить список команд")
-
-
-async def notify_job(context: ContextTypes.DEFAULT_TYPE):
-    users = await asyncio.to_thread(db.get_users_to_notify)
-    for u in users:
-        text = u["last_error"]
-        try:
-            await context.bot.send_message(
-                chat_id=u["telegram_id"],
-                text=text,
-                reply_markup=credentials_markup(u["last_error_detail"]),
-            )
-        except Exception:
-            logger.exception("Не отправилось пользователю %s", u["telegram_id"])
-            continue
-        await asyncio.to_thread(db.mark_notified, u["telegram_id"])
-
-
-async def admin_job(context: ContextTypes.DEFAULT_TYPE):
-    users = await asyncio.to_thread(db.get_users_for_admin)
-    if not users:
-        return
-
-    shown = users[:10]
-    icons = {"error": "🔴", "partial": "🟠", "user_error": "🟡"}
-
-    lines = [f"<b>Проблемы синхронизации: {len(users)}</b>"]
-    for u in shown:
-        error = html.escape(
-            (u["last_error_detail"] or u["last_error"] or "—")[:300]
-        )
-        lines.append(
-            f"\n{icons.get(u['last_status'], '⚪')} <b>{u['last_status']}</b>\n"
-            f"id: <code>{u['telegram_id']}</code>\n"
-            f"ЛК: {html.escape(u['login'] or '—')}\n"
-            f"{error}"
-        )
-    if len(users) > len(shown):
-        lines.append(f"\nи ещё {len(users) - len(shown)}")
-    text = "\n".join(lines)
-
-    try:
-        await context.bot.send_message(
-            chat_id=ADMIN_ID, text=text, parse_mode="HTML"
-        )
-    except Exception:
-        logger.exception("Не отправилась сводка админу")
-        return
-
-    ids = [u["telegram_id"] for u in shown]
-    await asyncio.to_thread(db.mark_admin_notified, ids)
 
 
 def main():

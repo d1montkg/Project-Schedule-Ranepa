@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 
 import db
-from fakes import MOSCOW
+from tests.fakes import MOSCOW
 
 
 def lesson(uid="d1", hour=10):
@@ -268,3 +268,48 @@ def test_database_uses_wal_journal():
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
 
     assert mode == "wal"
+
+
+def purge_flag(user_id):
+    return db.get_user(user_id)["purge_calendar"]
+
+
+def test_changing_login_schedules_calendar_purge_and_drops_old_lessons(user_id):
+    db.save_lessons(user_id, [lesson()])
+    db.store_lessons(user_id, [])
+
+    db.save_user(user_id, "other-login", "password", "refresh-token", "calendar-id")
+
+    assert purge_flag(user_id) == 1
+    assert db.get_user_lessons(user_id) == []
+    assert db.get_user(user_id)["empty_runs"] == 0
+
+
+@pytest.mark.parametrize("login", ["login", "  LOGIN ", "Login"])
+def test_same_login_does_not_schedule_purge(user_id, login):
+    db.save_lessons(user_id, [lesson()])
+
+    db.save_user(user_id, login, "new-password", "refresh-token", "calendar-id")
+
+    assert purge_flag(user_id) == 0
+    assert len(db.get_user_lessons(user_id)) == 1
+
+
+def test_first_registration_does_not_schedule_purge():
+    db.save_user(5, "someone", "password", "token", "cal")
+
+    assert db.get_user(5)["purge_calendar"] == 0
+
+
+def test_clear_purge_resets_the_flag(user_id):
+    db.save_user(user_id, "other-login", "password", "refresh-token", "calendar-id")
+
+    db.clear_purge(user_id)
+
+    assert purge_flag(user_id) == 0
+
+
+def test_same_login_helper():
+    assert db.same_login("A", " a ") is True
+    assert db.same_login("a", "b") is False
+    assert db.same_login(None, "") is True

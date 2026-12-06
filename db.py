@@ -73,6 +73,10 @@ def init_db():
             conn.execute(
                 "ALTER TABLE users ADD COLUMN empty_runs INTEGER NOT NULL DEFAULT 0"
             )
+        if "purge_calendar" not in columns:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN purge_calendar INTEGER NOT NULL DEFAULT 0"
+            )
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS errors (
@@ -104,8 +108,17 @@ def save_reminders(telegram_id, enabled, minutes):
         )
 
 
+def same_login(first, second):
+    return (first or "").strip().lower() == (second or "").strip().lower()
+
+
 def save_user(telegram_id, login, password, google_token, calendar_id):
     with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT login FROM users WHERE telegram_id = ?", (telegram_id,)
+        ).fetchone()
+        account_changed = existing is not None and not same_login(existing["login"], login)
+
         conn.execute(
             """
             INSERT INTO users (telegram_id, login, password, google_token, calendar_id)
@@ -123,6 +136,21 @@ def save_user(telegram_id, login, password, google_token, calendar_id):
                 crypto.encrypt(google_token),
                 calendar_id,
             ),
+        )
+
+        if account_changed:
+            conn.execute(
+                "UPDATE users SET purge_calendar = 1, empty_runs = 0 WHERE telegram_id = ?",
+                (telegram_id,),
+            )
+            conn.execute("DELETE FROM lessons WHERE telegram_id = ?", (telegram_id,))
+
+
+def clear_purge(telegram_id):
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET purge_calendar = 0 WHERE telegram_id = ?",
+            (telegram_id,),
         )
 
 

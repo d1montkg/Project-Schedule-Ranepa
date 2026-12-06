@@ -1,3 +1,4 @@
+import contextlib
 import crypto
 import sqlite3
 import datetime as dt
@@ -16,15 +17,21 @@ class UserNotFound(Exception):
     """Пользователя с таким telegram_id нет в БД."""
 
 
+@contextlib.contextmanager
 def get_connection():
     DB_PATH.parent.mkdir(exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db():
     with get_connection() as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 telegram_id INTEGER PRIMARY KEY,
@@ -195,13 +202,13 @@ def get_users_to_notify():
 
 def mark_notified(telegram_id):
     with get_connection() as conn:
-        return conn.execute(
-        """
-        UPDATE users
-        SET notified = 1
-        WHERE telegram_id = ?
-        """,
-        (telegram_id,)
+        conn.execute(
+            """
+            UPDATE users
+            SET notified = 1
+            WHERE telegram_id = ?
+            """,
+            (telegram_id,),
         )
 
 

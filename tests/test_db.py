@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 
 import db
-from tests.fakes import MOSCOW
+from fakes import MOSCOW
 
 
 def lesson(uid="d1", hour=10):
@@ -107,16 +107,19 @@ def test_init_db_adds_missing_columns_to_old_database(tmp_path, monkeypatch):
     db.init_db()
     db.init_db()
 
-    columns = [row["name"] for row in db.get_connection().execute("PRAGMA table_info(users)")]
+    with db.get_connection() as conn:
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)")]
+        empty_runs = conn.execute(
+            "SELECT empty_runs FROM users WHERE telegram_id = 7"
+        ).fetchone()["empty_runs"]
     assert "ics_token" in columns
     assert "empty_runs" in columns
-    assert db.get_connection().execute(
-        "SELECT empty_runs FROM users WHERE telegram_id = 7"
-    ).fetchone()["empty_runs"] == 0
+    assert empty_runs == 0
 
 
 def test_secrets_are_encrypted_at_rest(user_id):
-    raw = db.get_connection().execute("SELECT * FROM users").fetchone()
+    with db.get_connection() as conn:
+        raw = conn.execute("SELECT * FROM users").fetchone()
 
     assert raw["password"] != "password"
     assert raw["google_token"] != "refresh-token"
@@ -236,3 +239,32 @@ def test_cleanup_removes_only_old_reported_errors():
 
     assert deleted == 2
     assert sorted(r["id"] for r in db.get_recent_errors(10)) == [2, 3, 4]
+
+
+def test_connection_is_closed_after_use():
+    with db.get_connection() as conn:
+        conn.execute("SELECT 1")
+
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
+
+
+def test_connection_rolls_back_and_closes_on_error():
+    with pytest.raises(RuntimeError):
+        with db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO errors (created_at, source, error_type, message, traceback)"
+                " VALUES ('2026-12-01 10:00:00', 's', 'E', 'm', 'tb')"
+            )
+            raise RuntimeError("boom")
+
+    assert db.get_recent_errors(10) == []
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
+
+
+def test_database_uses_wal_journal():
+    with db.get_connection() as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+
+    assert mode == "wal"

@@ -4,6 +4,7 @@ from telegram.error import (
 )
 
 import bot
+from handlers import common, errors
 
 
 @pytest.mark.parametrize("error, expected", [
@@ -16,15 +17,15 @@ import bot
     (RuntimeError("bug"), False),
 ])
 def test_transient_telegram_errors(error, expected):
-    assert bot.is_transient_telegram_error(error) is expected
+    assert errors.is_transient_telegram_error(error) is expected
 
 
 def test_credentials_button_only_for_bad_credentials():
-    assert bot.credentials_markup(None) is None
-    assert bot.credentials_markup("ScheduleError: x") is None
-    assert bot.credentials_markup("GoogleAccessRevoked: invalid_grant") is None
+    assert common.credentials_markup(None) is None
+    assert common.credentials_markup("ScheduleError: x") is None
+    assert common.credentials_markup("GoogleAccessRevoked: invalid_grant") is None
 
-    markup = bot.credentials_markup("BadCredentials: 401 при входе в ЛК")
+    markup = common.credentials_markup("BadCredentials: 401 при входе в ЛК")
     button = markup.inline_keyboard[0][0]
     assert button.callback_data == "notify:credentials"
 

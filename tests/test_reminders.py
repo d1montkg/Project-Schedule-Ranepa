@@ -1,6 +1,6 @@
 import pytest
 
-import reminders
+import reminders as reminders
 
 
 def test_parse_minutes_sorts_and_removes_duplicates():

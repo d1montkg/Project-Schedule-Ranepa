@@ -1,6 +1,7 @@
 import logging
 import os
 import json
+import requests
 
 from urllib.parse import parse_qs, urlparse
 from google.oauth2.credentials import Credentials
@@ -17,6 +18,7 @@ SCOPES = [CALENDAR_SCOPE]
 CLIENT_SECRET_PATH = Path(__file__).parent / "secrets" / "client_secret.json"
 REDIRECT_URI = "http://localhost"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
+REVOKE_URI = "https://oauth2.googleapis.com/revoke"
 
 
 class AuthError(Exception):
@@ -85,3 +87,18 @@ def build_calendar_service(refresh_token):
         scopes=SCOPES,
     )
     return build("calendar", "v3", credentials=credentials)
+
+
+def revoke_token(refresh_token):
+    try:
+        response = requests.post(
+            REVOKE_URI,
+            params={"token": refresh_token},
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=15,
+        )
+    except requests.RequestException as e:
+        logger.warning("Отзыв токена Google не удался: %s", type(e).__name__)
+        return False
+
+    return response.status_code == 200

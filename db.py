@@ -146,6 +146,17 @@ def save_user(telegram_id, login, password, google_token, calendar_id):
             conn.execute("DELETE FROM lessons WHERE telegram_id = ?", (telegram_id,))
 
 
+def delete_user(telegram_id):
+    with get_connection() as conn:
+        conn.execute("DELETE FROM lessons WHERE telegram_id = ?", (telegram_id,))
+        conn.execute(
+            "UPDATE errors SET telegram_id = NULL WHERE telegram_id = ?",
+            (telegram_id,),
+        )
+        cursor = conn.execute("DELETE FROM users WHERE telegram_id = ?", (telegram_id,))
+        return cursor.rowcount > 0
+
+
 def clear_purge(telegram_id):
     with get_connection() as conn:
         conn.execute(

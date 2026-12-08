@@ -17,6 +17,7 @@ from telegram.ext import (
 )
 from sync import run_sync, ensure_calendar, SyncError
 from handlers.common import credentials_markup, main_keyboard, text_only
+from handlers.delete_account import delete_ask, delete_button, delete_command
 from handlers.errors import error_handler, errors_command
 from handlers.ios import ios_button, ios_command
 from handlers.jobs import admin_job, cleanup_errors_job, errors_job, notify_job
@@ -43,6 +44,7 @@ HELP_TEXT = (
     "/start: регистрация или переподключение Google\n"
     "/account: изменить логин, пароль или Google\n"
     "/ios: ссылка для подписки в календаре iPhone\n"
+    "/delete: стереть меня из бота\n"
     "/cancel: отменить текущий ввод\n\n"
     "Расписание обновляется само каждые 2 часа, пока включён компьютер, на котором работает бот. Сам бот (кнопки, команды, уведомления) отвечает только когда он запущен. Если бот не отвечает, расписание в календаре всё равно обновится, как только компьютер включат."
 )
@@ -55,6 +57,7 @@ COMMANDS = [
     BotCommand("help", "Список команд"),
     BotCommand("start", "Регистрация или переподключение"),
     BotCommand("account", "Логин, пароль, Google"),
+    BotCommand("delete", "Стереть меня из бота"),
     BotCommand("cancel", "Отменить текущий ввод"),
 ]
 
@@ -93,6 +96,7 @@ def account_keyboard():
         ],
         [InlineKeyboardButton("Изменить логин и пароль", callback_data="reg:credentials")],
         [InlineKeyboardButton("Переподключить Google", callback_data="reg:google")],
+        [InlineKeyboardButton("Стереть меня", callback_data="delete:ask")],
         [InlineKeyboardButton("Ничего не менять", callback_data="reg:keep")],
     ])
 
@@ -385,7 +389,8 @@ conv = ConversationHandler(
         CHOICE: [
             CallbackQueryHandler(
                 start_choice, pattern="^reg:(login|password|credentials|google|keep)$"
-            )
+            ),
+            CallbackQueryHandler(delete_ask, pattern="^delete:ask$"),
         ],
         CONSENT: [MessageHandler(text_only, consent)],
         LOGIN: [MessageHandler(text_only, get_login)],
@@ -512,6 +517,10 @@ def main():
     app.add_handler(CommandHandler("ios", ios_command))
     app.add_handler(
         CallbackQueryHandler(ios_button, pattern="^ios:(ask|reset|cancel)$")
+    )
+    app.add_handler(CommandHandler("delete", delete_command))
+    app.add_handler(
+        CallbackQueryHandler(delete_button, pattern="^delete:(confirm|cancel)$")
     )
     app.add_handler(CommandHandler("errors", errors_command))
     app.add_error_handler(error_handler)

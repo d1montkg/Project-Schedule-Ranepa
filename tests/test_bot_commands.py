@@ -2,11 +2,12 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from telegram.ext import CommandHandler
+from telegram import Update
+from telegram.ext import CallbackQueryHandler, CommandHandler
 
 import bot
 import db
-from handlers import errors
+from handlers import delete_account, errors
 
 
 def make_update(user_id):
@@ -125,7 +126,7 @@ def test_help_lists_main_commands():
     run(bot.help_command(update, MagicMock()))
 
     text = replies(update)[0]
-    for command in ("/sync", "/status", "/reminders", "/ios", "/account", "/start"):
+    for command in ("/sync", "/status", "/reminders", "/ios", "/account", "/start", "/delete"):
         assert command in text
 
 
@@ -141,7 +142,7 @@ def test_main_registers_all_handlers_and_jobs(monkeypatch):
     app = started[0]
     handlers = [h for group in app.handlers.values() for h in group]
     commands = {c for h in handlers if isinstance(h, CommandHandler) for c in h.commands}
-    assert {"sync", "status", "help", "reminders", "ios", "errors"} <= commands
+    assert {"sync", "status", "help", "reminders", "ios", "errors", "delete"} <= commands
     assert errors.error_handler in app.error_handlers
     assert {job.name for job in app.job_queue.jobs()} == {
         "notify_job", "admin_job", "errors_job", "cleanup_errors_job",
@@ -173,3 +174,68 @@ def test_manual_sync_without_account_change_does_not_purge(monkeypatch, user_id)
     run(bot.sync(make_update(user_id), MagicMock()))
 
     assert captured["purge"] is False
+
+
+def test_menu_lists_delete_command():
+    assert "delete" in {command.command for command in bot.COMMANDS}
+
+
+def test_account_menu_has_erase_button_before_keep_button():
+    data = [b.callback_data for row in bot.account_keyboard().inline_keyboard for b in row]
+
+    assert "delete:ask" in data
+    assert data.index("delete:ask") < data.index("reg:keep")
+
+
+def test_account_conversation_routes_erase_button_to_confirmation():
+    patterns = [
+        h.pattern.pattern for h in bot.conv.states[bot.CHOICE]
+        if hasattr(h, "pattern") and h.pattern is not None
+    ]
+
+    assert "^delete:ask$" in patterns
+
+
+def callback_update(data, user_id=5):
+    return Update.de_json({
+        "update_id": 1,
+        "callback_query": {
+            "id": "1", "chat_instance": "c", "data": data,
+            "from": {"id": user_id, "is_bot": False, "first_name": "t"},
+            "message": {
+                "message_id": 1, "date": 0, "chat": {"id": user_id, "type": "private"},
+                "from": {"id": 9, "is_bot": True, "first_name": "b"}, "text": "x",
+            },
+        },
+    }, None)
+
+
+def test_erase_button_is_routed_to_confirmation_inside_account_conversation():
+    update = callback_update("delete:ask")
+    bot.conv._conversations[bot.conv._get_key(update)] = bot.CHOICE
+
+    result = bot.conv.check_update(update)
+
+    assert result is not None
+    handler = next(item for item in result if isinstance(item, CallbackQueryHandler))
+    assert handler.callback is delete_account.delete_ask
+
+
+def test_confirm_and_cancel_are_handled_outside_the_conversation(monkeypatch):
+    started = []
+    monkeypatch.setenv("BOT_TOKEN", "123456:TEST-TOKEN")
+    monkeypatch.setattr(
+        bot.Application, "run_polling", lambda self, **kwargs: started.append(self)
+    )
+
+    bot.main()
+
+    handlers = [h for group in started[0].handlers.values() for h in group]
+    delete_handlers = [
+        h for h in handlers
+        if isinstance(h, CallbackQueryHandler) and h.callback is delete_account.delete_button
+    ]
+    assert len(delete_handlers) == 1
+    pattern = delete_handlers[0].pattern
+    assert pattern.match("delete:confirm") and pattern.match("delete:cancel")
+    assert not pattern.match("delete:ask")

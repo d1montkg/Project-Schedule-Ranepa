@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 
 import db
-from tests.fakes import MOSCOW
+from fakes import MOSCOW
 
 
 def lesson(uid="d1", hour=10):
@@ -313,3 +313,24 @@ def test_same_login_helper():
     assert db.same_login("A", " a ") is True
     assert db.same_login("a", "b") is False
     assert db.same_login(None, "") is True
+
+
+def test_delete_user_removes_user_lessons_and_unlinks_errors(user_id):
+    db.save_user(2, "other", "password", "token", "cal-2")
+    db.save_lessons(1, [lesson("a")])
+    db.save_lessons(2, [lesson("b")])
+    token = db.get_or_create_ics_token(1)
+    db.log_error("handler", "E", "m", "tb", 1)
+
+    assert db.delete_user(1) is True
+
+    assert db.get_user(1) is None
+    assert db.get_user_lessons(1) == []
+    assert db.get_user_by_ics_token(token) is None
+    assert db.get_error(1)["telegram_id"] is None
+    assert db.get_user(2) is not None
+    assert [x["uid_disc"] for x in db.get_user_lessons(2)] == ["b"]
+
+
+def test_delete_unknown_user_returns_false():
+    assert db.delete_user(404) is False

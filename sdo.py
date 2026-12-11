@@ -15,6 +15,7 @@ COLORS = {
     "tomato": ("Томат", "11", "#D50000"),
 }
 
+ICS_MARK = "💻"
 COLOR_IDS = {color_id for _, color_id, _ in COLORS.values()}
 PALETTE_PATH = Path(__file__).parent / "assets" / "sdo_palette.png"
 SDO_PATTERN = re.compile(r"сдо\b")

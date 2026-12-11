@@ -1,5 +1,7 @@
 import datetime as dt
 
+import sdo
+
 PRODID = "-//ranepa-schedule//RU"
 CALENDAR_NAME = "Расписание РАНХиГС"
 
@@ -35,16 +37,19 @@ def format_utc(moment):
     return moment.astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def build_event(lesson, stamp, alarm_minutes=()):
+def build_event(lesson, stamp, alarm_minutes=(), sdo_mark=False):
     uid = f'{lesson["uid_disc"]}_{lesson["start"].strftime("%Y%m%dT%H%M%S")}@ranepa-schedule'
     description = "\n".join(p for p in (lesson["lecturer"], lesson["type"]) if p)
+    title = lesson["summary"]
+    if sdo_mark and sdo.is_sdo(lesson["room"]):
+        title = f"{sdo.ICS_MARK} {title}"
     lines = [
         "BEGIN:VEVENT",
         f"UID:{uid}",
         f"DTSTAMP:{stamp}",
         f'DTSTART:{format_utc(lesson["start"])}',
         f'DTEND:{format_utc(lesson["end"])}',
-        f'SUMMARY:{escape_text(lesson["summary"])}',
+        f"SUMMARY:{escape_text(title)}",
     ]
     if lesson["room"]:
         lines.append(f'LOCATION:{escape_text(lesson["room"])}')
@@ -54,7 +59,7 @@ def build_event(lesson, stamp, alarm_minutes=()):
         lines.extend([
             "BEGIN:VALARM",
             "ACTION:DISPLAY",
-            f'DESCRIPTION:{escape_text(lesson["summary"])}',
+            f"DESCRIPTION:{escape_text(title)}",
             f"TRIGGER:-PT{minutes}M",
             "END:VALARM",
         ])
@@ -62,7 +67,7 @@ def build_event(lesson, stamp, alarm_minutes=()):
     return lines
 
 
-def build_ics(lessons, alarm_minutes=()):
+def build_ics(lessons, alarm_minutes=(), sdo_mark=False):
     stamp = format_utc(dt.datetime.now(dt.timezone.utc))
     lines = [
         "BEGIN:VCALENDAR",
@@ -76,6 +81,6 @@ def build_ics(lessons, alarm_minutes=()):
         "X-PUBLISHED-TTL:PT2H",
     ]
     for lesson in sorted(lessons, key=lambda x: x["start"]):
-        lines.extend(build_event(lesson, stamp, alarm_minutes))
+        lines.extend(build_event(lesson, stamp, alarm_minutes, sdo_mark))
     lines.append("END:VCALENDAR")
     return "\r\n".join(fold_line(line) for line in lines) + "\r\n"

@@ -7,6 +7,7 @@ from waitress import serve
 import db
 import ics_export
 import reminders
+import sdo
 
 HOST = "127.0.0.1"
 PORT = 8080
@@ -32,7 +33,11 @@ def calendar(token):
 
     enabled, minutes = reminders.user_settings(user)
     lessons = db.get_user_lessons(user["telegram_id"])
-    body = ics_export.build_ics(lessons, minutes if enabled else [])
+    body = ics_export.build_ics(
+        lessons,
+        minutes if enabled else [],
+        sdo_mark=bool(sdo.user_color(user)),
+    )
 
     log.info("ics: пользователь %s, пар %s", user["telegram_id"], len(lessons))
     return Response(

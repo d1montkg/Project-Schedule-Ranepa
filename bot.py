@@ -5,6 +5,7 @@ import logging
 import os
 import db
 import reminders
+import sdo
 
 from dotenv import load_dotenv
 from telegram import (
@@ -21,6 +22,7 @@ from handlers.delete_account import delete_ask, delete_button, delete_command
 from handlers.errors import error_handler, errors_command
 from handlers.ios import ios_button, ios_command
 from handlers.jobs import admin_job, cleanup_errors_job, errors_job, notify_job
+from handlers.sdo_dialog import sdo_button, sdo_command
 from handlers.reminders_dialog import (
     reminders_button, reminders_command, reminders_conv,
 )
@@ -41,6 +43,7 @@ HELP_TEXT = (
     "/sync: обновить расписание в календаре сейчас\n"
     "/status: результат последней синхронизации\n"
     "/reminders: настроить напоминания\n"
+    "/sdo: выделить дистанционные пары (СДО) цветом\n"
     "/start: регистрация или переподключение Google\n"
     "/account: изменить логин, пароль или Google\n"
     "/ios: ссылка для подписки в календаре iPhone\n"
@@ -53,6 +56,7 @@ COMMANDS = [
     BotCommand("sync", "Обновить расписание сейчас"),
     BotCommand("status", "Результат последней синхронизации"),
     BotCommand("reminders", "Настроить напоминания"),
+    BotCommand("sdo", "Выделить пары СДО цветом"),
     BotCommand("ios", "Подписка для календаря iPhone"),
     BotCommand("help", "Список команд"),
     BotCommand("start", "Регистрация или переподключение"),
@@ -484,6 +488,7 @@ async def sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ),
             purge=bool(user["purge_calendar"]),
             on_purged=functools.partial(db.clear_purge, user_id),
+            sdo_color=sdo.user_color(user),
         )
         error = None if status == "ok" else message
         try:
@@ -567,6 +572,10 @@ def main():
     app.add_handler(CommandHandler("reminders", reminders_command))
     app.add_handler(
         CallbackQueryHandler(reminders_button, pattern="^rem:(toggle|preset:.+)$")
+    )
+    app.add_handler(CommandHandler("sdo", sdo_command))
+    app.add_handler(
+        CallbackQueryHandler(sdo_button, pattern="^sdo:(off|color:.+)$")
     )
     app.add_handler(CommandHandler("ios", ios_command))
     app.add_handler(

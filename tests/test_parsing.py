@@ -70,6 +70,7 @@ def test_parse_schedule_builds_calendar_event_with_private_properties():
         "uid_type": "t1",
         "uid_lecturer": "l1",
         "reminders": "5,15",
+        "color": "",
     }
 
 
@@ -161,3 +162,20 @@ def test_get_schedule_maps_401_to_bad_credentials(monkeypatch):
 
     with pytest.raises(sync.BadCredentials):
         sync.get_schedule(start, end, "login", "password")
+
+
+def test_parse_schedule_marks_sdo_lesson_with_color():
+    schedule = make_schedule(make_disc(FUTURE))
+    schedule["days"][0]["discs"][0]["room"] = "СДО - СДО / дистанционно"
+
+    event = sync.parse_schedule(schedule, True, [5], "6")[0]
+
+    assert event["colorId"] == "6"
+    assert event["extendedProperties"]["private"]["color"] == "6"
+
+
+def test_parse_schedule_does_not_color_regular_lesson():
+    event = sync.parse_schedule(make_schedule(make_disc(FUTURE)), True, [5], "6")[0]
+
+    assert "colorId" not in event
+    assert event["extendedProperties"]["private"]["color"] == ""

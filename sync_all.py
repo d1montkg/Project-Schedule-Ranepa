@@ -6,6 +6,7 @@ import db
 import crypto
 import sync
 import reminders
+import sdo
 import functools
 
 from pathlib import Path
@@ -54,6 +55,7 @@ def sync_user(user):
         on_lessons=functools.partial(db.store_lessons, user["telegram_id"]),
         purge=bool(user["purge_calendar"]),
         on_purged=functools.partial(db.clear_purge, user["telegram_id"]),
+        sdo_color=sdo.user_color(user),
     )
 
 

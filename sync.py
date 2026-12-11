@@ -6,6 +6,7 @@ import google_auth
 import httplib2
 import requests
 import reminders
+import sdo
 
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
@@ -77,7 +78,7 @@ class BadCredentials(SyncError):
 
 def run_sync(login, password, google_token, calendar_id,
              reminders_enabled, reminder_minutes, on_lessons=None,
-             purge=False, on_purged=None):
+             purge=False, on_purged=None, sdo_color=""):
     if not google_token or not calendar_id:
         return (
             "user_error",
@@ -124,7 +125,7 @@ def run_sync(login, password, google_token, calendar_id,
 
     errors = purge_errors + sync_schedule(
         service, calendar_id, exist_events, schedule, now,
-        reminders_enabled, reminder_minutes,
+        reminders_enabled, reminder_minutes, sdo_color,
     )
     if errors:
         return (
@@ -274,7 +275,7 @@ def prop(value):
     return str(value)
 
 
-def parse_schedule(schedule, reminders_enabled, reminder_minutes):
+def parse_schedule(schedule, reminders_enabled, reminder_minutes, sdo_color=""):
     reminders_body = reminders.build_body(reminders_enabled, reminder_minutes)
     reminders_key = reminders.settings_key(reminders_enabled, reminder_minutes)
     events = []
@@ -282,6 +283,7 @@ def parse_schedule(schedule, reminders_enabled, reminder_minutes):
         for lesson in certain_day["discs"]:
             start_time = make_time(lesson["start_date"])
             end_time = make_time(lesson["end_date"])
+            color = sdo_color if sdo.is_sdo(lesson["room"]) else ""
 
             event_body = {
                 "summary": lesson["disc"],
@@ -308,9 +310,12 @@ def parse_schedule(schedule, reminders_enabled, reminder_minutes):
                         "uid_type": prop(lesson["uid_type"]),
                         "uid_lecturer": prop(lesson["uid_lecturer"]),
                         "reminders": reminders_key,
+                        "color": color,
                     }
                 }
             }
+            if color:
+                event_body["colorId"] = color
 
             events.append(event_body)
 
@@ -464,13 +469,15 @@ def execute_jobs(service, jobs):
 
 
 def sync_schedule(service, calendar_id, exist_events, schedule, now,
-                  reminders_enabled, reminder_minutes):
+                  reminders_enabled, reminder_minutes, sdo_color=""):
     events_in_calendar = {}
     for event in exist_events:
         if is_managed(event):
             events_in_calendar[get_event_key(event)] = event
 
-    events = parse_schedule(schedule, reminders_enabled, reminder_minutes)
+    events = parse_schedule(
+        schedule, reminders_enabled, reminder_minutes, sdo_color
+    )
     jobs = []
     schedule_keys = set()
     for event in events:
@@ -495,11 +502,15 @@ def sync_schedule(service, calendar_id, exist_events, schedule, now,
             and private_par.get("uid_type") == event_par["uid_type"]
             and private_par.get("uid_lecturer") == event_par["uid_lecturer"]
             and private_par.get("reminders") == event_par["reminders"]
+            and (private_par.get("color") or "") == event_par.get("color", "")
         ):
             continue
 
+        body = event
+        if "colorId" not in event and private_par.get("color"):
+            body = {**event, "colorId": None}
         jobs.append((key, service.events().patch(
-            calendarId=calendar_id, eventId=current["id"], body=event
+            calendarId=calendar_id, eventId=current["id"], body=body
         )))
 
     for key, event in events_in_calendar.items():

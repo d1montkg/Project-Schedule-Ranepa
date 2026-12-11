@@ -77,6 +77,10 @@ def init_db():
             conn.execute(
                 "ALTER TABLE users ADD COLUMN purge_calendar INTEGER NOT NULL DEFAULT 0"
             )
+        if "sdo_color" not in columns:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN sdo_color TEXT NOT NULL DEFAULT ''"
+            )
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS errors (
@@ -105,6 +109,14 @@ def save_reminders(telegram_id, enabled, minutes):
                 ",".join(str(m) for m in minutes),
                 telegram_id,
             ),
+        )
+
+
+def save_sdo_color(telegram_id, color):
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET sdo_color = ? WHERE telegram_id = ?",
+            (color, telegram_id),
         )
 
 

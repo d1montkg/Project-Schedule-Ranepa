@@ -33,7 +33,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("telegram.ext").setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
 
-CONSENT, LOGIN, PASSWORD, GOOGLE, CHOICE = range(5)
+CONSENT, LOGIN, PASSWORD, GOOGLE, CHOICE, PASSWORD_CHOICE = range(6)
 
 
 HELP_TEXT = (
@@ -86,6 +86,13 @@ def fix_keyboard(with_password=False):
     if with_password:
         row.append(InlineKeyboardButton("Изменить пароль", callback_data="fix:password"))
     return InlineKeyboardMarkup([row])
+
+
+def password_choice_keyboard():
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("Оставить текущий пароль", callback_data="pw:keep"),
+        InlineKeyboardButton("Ввести новый пароль", callback_data="pw:new"),
+    ]])
 
 
 def account_keyboard():
@@ -170,12 +177,15 @@ async def consent(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return LOGIN
 
 
-async def save_existing(update, context, done_text, login=None, password=None):
+async def save_existing(
+    update, context, done_text, login=None, password=None, message=None
+):
+    message = message or update.message
     user_id = update.effective_user.id
     existing = await asyncio.to_thread(db.get_user, user_id)
     if existing is None:
         context.user_data.clear()
-        await update.message.reply_text("Не нашёл твою запись. Пройди регистрацию: /start")
+        await message.reply_text("Не нашёл твою запись. Пройди регистрацию: /start")
         return ConversationHandler.END
 
     google_token = await asyncio.to_thread(db.decrypt_google_token, existing)
@@ -186,14 +196,14 @@ async def save_existing(update, context, done_text, login=None, password=None):
         context.user_data["login"] = login
         context.user_data["password"] = password
         context.user_data["mode"] = "new"
-        await send_google_link(update.message, context, login=login)
+        await send_google_link(message, context, login=login)
         return GOOGLE
 
     await asyncio.to_thread(
         db.save_user, user_id, login, password, google_token, existing["calendar_id"]
     )
     context.user_data.clear()
-    await update.message.reply_text(
+    await message.reply_text(
         f"{done_text} Проверить можно командой /sync.", reply_markup=main_keyboard()
     )
     return ConversationHandler.END
@@ -202,7 +212,14 @@ async def save_existing(update, context, done_text, login=None, password=None):
 async def get_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
     login = update.message.text
     if context.user_data.get("mode") == "login":
-        return await save_existing(update, context, "Логин обновлён.", login=login)
+        context.user_data["login"] = login
+        await update.message.reply_text(
+            f"Логин: {login}\n"
+            "Пароль пока прежний. Если это другой аккаунт ЛК, пароль, скорее всего, "
+            "тоже другой. Что сделать?",
+            reply_markup=password_choice_keyboard(),
+        )
+        return PASSWORD_CHOICE
     context.user_data["login"] = login
 
     if context.user_data.get("mode") == "credentials":
@@ -293,6 +310,38 @@ async def fix_password(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.edit_message_reply_markup(reply_markup=None)
     await query.message.reply_text("Введи пароль от ЛК заново:")
     return PASSWORD
+
+
+async def password_keep(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    await query.edit_message_reply_markup(reply_markup=None)
+    login = context.user_data.get("login")
+    if login is None:
+        context.user_data.clear()
+        await query.message.reply_text("Попытка потерялась. Начни заново: /account")
+        return ConversationHandler.END
+    return await save_existing(
+        update, context, "Логин обновлён.", login=login, message=query.message
+    )
+
+
+async def password_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    await query.edit_message_reply_markup(reply_markup=None)
+    if context.user_data.get("login") is None:
+        context.user_data.clear()
+        await query.message.reply_text("Попытка потерялась. Начни заново: /account")
+        return ConversationHandler.END
+    context.user_data["mode"] = "credentials"
+    await query.message.reply_text("Введи новый пароль от ЛК:")
+    return PASSWORD
+
+
+async def password_choice_hint(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Нажми одну из кнопок выше или отправь /cancel.")
+    return PASSWORD_CHOICE
 
 
 async def get_google(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -397,6 +446,11 @@ conv = ConversationHandler(
         PASSWORD: [
             MessageHandler(text_only, get_password),
             CallbackQueryHandler(fix_login, pattern="^fix:login$"),
+        ],
+        PASSWORD_CHOICE: [
+            CallbackQueryHandler(password_keep, pattern="^pw:keep$"),
+            CallbackQueryHandler(password_new, pattern="^pw:new$"),
+            MessageHandler(text_only, password_choice_hint),
         ],
         GOOGLE: [
             MessageHandler(text_only, get_google),
